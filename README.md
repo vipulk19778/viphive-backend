@@ -54,13 +54,15 @@ Use separate MongoDB databases and external service credentials for development,
 ## Commands
 
 ```bash
-npm start          # Start the server
-npm run dev        # Start with Nodemon
+npm run dev        # Start with Nodemon + tsx
+npm run build      # Compile TypeScript to dist/
+npm start          # Run compiled build
+npm run typecheck  # Type check without emitting
 ```
 
 ## Vercel Deployment
 
-Import this backend directory as a Vercel project. Vercel will use `api/index.js` as the serverless entrypoint and route requests through the existing `/api/*` Express paths.
+Import this backend directory as a Vercel project. Vercel will use `api/index.ts` as the serverless entrypoint and route requests through the existing `/api/*` Express paths.
 
 Configure the variables from `.env.example` in the Vercel project settings. Use a MongoDB deployment that accepts connections from Vercel, and use an SMTP account with an app password for email delivery.
 
