@@ -4,7 +4,8 @@ All notable changes to VIPHive Backend are documented here.
 
 ## [Unreleased]
 
-- Added a production Vercel deployment workflow gated to the main and master branches.
+- Added Vitest product model tests and gated production deployments on successful CI validation.
+- Gated production Vercel deployments on successful CI for main/master pushes and manual dispatches.
 - Updated backend CI to audit production dependencies, validate all tracked JavaScript files, and cancel superseded runs.
 - Extended MongoDB connection idle time to reduce reconnects on warm serverless instances.
 - Applied route-specific rate limiting to authentication, OTP, and administrative endpoints.

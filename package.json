@@ -22,7 +22,7 @@
     "build": "tsc && cp -R images dist/images",
     "dev": "nodemon --exec tsx index.ts",
     "typecheck": "tsc --noEmit",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "vitest run tests --exclude '**/dist/**'"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
@@ -49,6 +49,7 @@
     "@types/nodemailer": "^8.0.2",
     "nodemon": "^3.1.14",
     "tsx": "^4.23.15",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0"
   }
 }
