@@ -413,6 +413,7 @@ const logoutUser = asyncHandlerMiddlware(async (req, res) => {
     const session = await RefreshSession.findOneAndDelete({
       user: decoded.id,
       sessionId: decoded.sid,
+      refreshTokenJti: decoded.jti,
       expiresAt: { $gt: new Date() },
     }).lean();
 
