@@ -5,6 +5,7 @@ import asyncHandlerMiddlware from "../middleware/asynchandler.middleware";
 import { successResponse } from "../utils/response";
 import ApiError from "../errors/api-error";
 import { uploadImage } from "../services/cloudinary.service";
+import recordActivity from "../utils/record-activity";
 
 type SortConfig = { field: string; direction: 1 | -1 };
 
@@ -200,6 +201,14 @@ const createProduct = asyncHandlerMiddlware(async (req, res) => {
     imageUrl: result.secure_url,
   });
   invalidateCategoriesCache();
+  await recordActivity({
+    actor: req.user,
+    category: "admin",
+    action: "admin.product_created",
+    summary: "Created a product",
+    resourceType: "product",
+    resourceId: product._id,
+  });
 
   return successResponse(res, {
     statusCode: 201,
@@ -240,6 +249,14 @@ const updateProduct = asyncHandlerMiddlware(async (req, res) => {
 
   const updatedProduct = await product.save();
   invalidateCategoriesCache();
+  await recordActivity({
+    actor: req.user,
+    category: "admin",
+    action: "admin.product_updated",
+    summary: "Updated a product",
+    resourceType: "product",
+    resourceId: updatedProduct._id,
+  });
 
   return successResponse(res, {
     message: "Product updated successfully.",
@@ -265,6 +282,14 @@ const deleteProduct = asyncHandlerMiddlware(async (req, res) => {
 
   await product.deleteOne();
   invalidateCategoriesCache();
+  await recordActivity({
+    actor: req.user,
+    category: "admin",
+    action: "admin.product_deleted",
+    summary: "Deleted a product",
+    resourceType: "product",
+    resourceId: product._id,
+  });
 
   return successResponse(res, {
     message: "Product deleted successfully.",

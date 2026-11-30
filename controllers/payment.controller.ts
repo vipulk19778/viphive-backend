@@ -11,6 +11,7 @@ import {
   razorpayKeyId,
   razorpayKeySecret,
 } from "../config/razorpay.config";
+import recordActivity from "../utils/record-activity";
 
 /**
  * @route   GET /api/payments
@@ -139,6 +140,15 @@ const createPayment = asyncHandlerMiddlware(async (req, res) => {
     await order.save();
   }
 
+  await recordActivity({
+    actor: req.user,
+    category: "commerce",
+    action: "commerce.payment_created",
+    summary: "Created a payment request",
+    resourceType: "payment",
+    resourceId: orderId || razorpayOrder.id,
+  });
+
   return successResponse(res, {
     statusCode: 201,
     message: "Payment order created successfully.",
@@ -185,6 +195,15 @@ const verifyPayment = asyncHandlerMiddlware(async (req, res) => {
       );
     }
 
+    await recordActivity({
+      actor: req.user,
+      category: "commerce",
+      action: "commerce.payment_verification_failed",
+      summary: "Payment verification failed",
+      resourceType: "payment",
+      resourceId: razorpay_payment_id,
+    });
+
     throw new ApiError(400, "Payment verification failed.");
   }
 
@@ -202,6 +221,15 @@ const verifyPayment = asyncHandlerMiddlware(async (req, res) => {
     order.paymentFailedAt = null;
     await order.save();
   }
+
+  await recordActivity({
+    actor: req.user,
+    category: "commerce",
+    action: "commerce.payment_verified",
+    summary: "Verified a payment",
+    resourceType: "payment",
+    resourceId: razorpay_payment_id,
+  });
 
   return successResponse(res, {
     message: "Payment verified successfully.",

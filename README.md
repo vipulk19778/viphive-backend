@@ -109,7 +109,13 @@ For each release, update the version in `package.json` and `package-lock.json`, 
 
 - `/api/health`
 - `/api/auth`
+- `/api/activity-logs` (admin only; activity records expire after one year)
 - `/api/products`
 - `/api/orders`
 - `/api/payments`
 - `/api/analytics`
+
+Authentication uses short-lived access tokens and rotating, per-session
+refresh tokens. Password changes revoke all active sessions. Activity logs
+record successful authentication events and supported commerce/admin changes;
+token values and passwords are never recorded.

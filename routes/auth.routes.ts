@@ -25,6 +25,8 @@ import {
   registerUser,
   loginUser,
   refreshAuthToken,
+  logoutUser,
+  recordExpiredSession,
   changePassword,
   resetPassword,
   getUsers,
@@ -51,6 +53,16 @@ router.post(
   authRateLimiter,
   validationMiddleware(refreshTokenSchema),
   refreshAuthToken,
+);
+router.post(
+  "/logout",
+  validationMiddleware(refreshTokenSchema),
+  logoutUser,
+);
+router.post(
+  "/session-expired",
+  validationMiddleware(refreshTokenSchema),
+  recordExpiredSession,
 );
 router.post(
   "/change-password",

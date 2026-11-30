@@ -1,8 +1,11 @@
 import bcrypt from "bcryptjs";
+import { randomUUID } from "crypto";
+import type { Types } from "mongoose";
 
 import asyncHandlerMiddlware from "../middleware/asynchandler.middleware";
 
 import User from "../model/user.model";
+import RefreshSession from "../model/refresh-session.model";
 
 import ApiError from "../errors/api-error";
 
@@ -16,8 +19,11 @@ import {
 import { successResponse } from "../utils/response";
 import {
   createAuthTokens,
+  REFRESH_SESSION_TTL_MS,
+  verifyExpiredRefreshToken,
   verifyRefreshToken,
 } from "../utils/create-auth-token";
+import recordActivity from "../utils/record-activity";
 
 import { OTP_PURPOSES } from "../config/otp.config";
 import buildOtpEmail from "../utils/email-templates/otp-email";
@@ -33,6 +39,19 @@ const AUTH_OTP_PURPOSES = [
   OTP_PURPOSES.DELETE_ACCOUNT,
   OTP_PURPOSES.CHANGE_EMAIL,
 ];
+
+const createStoredRefreshSession = (
+  userId: Types.ObjectId,
+  sessionId: string,
+  refreshTokenJti: string,
+) =>
+  RefreshSession.create({
+    user: userId,
+    sessionId,
+    refreshTokenJti,
+    expiresAt: new Date(Date.now() + REFRESH_SESSION_TTL_MS),
+  });
+
 //=======================================================
 
 // ================================================================
@@ -143,6 +162,14 @@ const registerUser = asyncHandlerMiddlware(async (req, res) => {
 
     // Generate and send fresh registration OTP
     await sendRegistrationOtp(updatedUser);
+    await recordActivity({
+      actor: updatedUser,
+      category: "auth",
+      action: "auth.registration_started",
+      summary: "Started account registration",
+      resourceType: "user",
+      resourceId: updatedUser._id,
+    });
 
     return successResponse(res, {
       statusCode: 200,
@@ -214,6 +241,15 @@ const registerUser = asyncHandlerMiddlware(async (req, res) => {
     throw error;
   }
 
+  await recordActivity({
+    actor: user,
+    category: "auth",
+    action: "auth.registration_started",
+    summary: "Started account registration",
+    resourceType: "user",
+    resourceId: user._id,
+  });
+
   // ============================================================
   // Response
   // ============================================================
@@ -262,7 +298,20 @@ const loginUser = asyncHandlerMiddlware(async (req, res) => {
     throw new ApiError(403, "Please verify your email before logging in.");
   }
 
-  const tokens = createAuthTokens(user._id, user.refreshTokenVersion);
+  const tokens = createAuthTokens(user._id);
+  await createStoredRefreshSession(
+    user._id,
+    tokens.sessionId,
+    tokens.refreshTokenJti,
+  );
+  await recordActivity({
+    actor: user,
+    category: "auth",
+    action: "auth.login",
+    summary: "Signed in",
+    resourceType: "session",
+    resourceId: tokens.sessionId,
+  });
 
   return successResponse(res, {
     message: "Login successful.",
@@ -271,7 +320,8 @@ const loginUser = asyncHandlerMiddlware(async (req, res) => {
       name: user.name,
       email: user.email,
       role: user.role,
-      ...tokens,
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
       verified: user.verified,
       createdAt: user.createdAt,
       updatedAt: user.updatedAt,
@@ -289,10 +339,7 @@ const loginUser = asyncHandlerMiddlware(async (req, res) => {
 const refreshAuthToken = asyncHandlerMiddlware(async (req, res) => {
   const { refreshToken } = req.body;
   const decoded = verifyRefreshToken(refreshToken);
-  const user = await User.findOne({
-    _id: decoded.id,
-    refreshTokenVersion: decoded.tokenVersion,
-  })
+  const user = await User.findById(decoded.id)
     .select("+refreshTokenVersion")
     .lean();
 
@@ -304,27 +351,112 @@ const refreshAuthToken = asyncHandlerMiddlware(async (req, res) => {
     throw new ApiError(403, "Please verify your email before continuing.");
   }
 
-  const rotatedUser = await User.findOneAndUpdate(
-    {
-      _id: user._id,
-      refreshTokenVersion: decoded.tokenVersion,
-    },
-    { $inc: { refreshTokenVersion: 1 } },
-    { new: true },
-  )
-    .select("+refreshTokenVersion")
-    .lean();
+  let tokens;
+  if (typeof decoded.sid === "string" && typeof decoded.jti === "string") {
+    tokens = createAuthTokens(user._id, decoded.sid);
+    const rotatedSession = await RefreshSession.findOneAndUpdate(
+      {
+        user: user._id,
+        sessionId: decoded.sid,
+        refreshTokenJti: decoded.jti,
+        expiresAt: { $gt: new Date() },
+      },
+      {
+        $set: {
+          refreshTokenJti: tokens.refreshTokenJti,
+          expiresAt: new Date(Date.now() + REFRESH_SESSION_TTL_MS),
+        },
+      },
+      { new: true },
+    );
 
-  if (!rotatedUser) {
-    throw new ApiError(401, "Refresh token has already been used.");
+    if (!rotatedSession) {
+      throw new ApiError(401, "Refresh token has already been used.");
+    }
+  } else {
+    const migratedUser = await User.findOneAndUpdate(
+      {
+        _id: user._id,
+        refreshTokenVersion: decoded.tokenVersion,
+      },
+      { $inc: { refreshTokenVersion: 1 } },
+      { new: true },
+    )
+      .select("+refreshTokenVersion")
+      .lean();
+
+    if (!migratedUser) {
+      throw new ApiError(401, "Refresh token has already been used.");
+    }
+
+    tokens = createAuthTokens(user._id);
+    await createStoredRefreshSession(
+      user._id,
+      tokens.sessionId,
+      tokens.refreshTokenJti,
+    );
   }
 
   return successResponse(res, {
     message: "Token refreshed successfully.",
     data: {
-      ...createAuthTokens(rotatedUser._id, rotatedUser.refreshTokenVersion),
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
     },
   });
+});
+
+const logoutUser = asyncHandlerMiddlware(async (req, res) => {
+  const decoded = verifyRefreshToken(req.body.refreshToken);
+
+  if (typeof decoded.sid === "string" && typeof decoded.jti === "string") {
+    const session = await RefreshSession.findOneAndDelete({
+      user: decoded.id,
+      sessionId: decoded.sid,
+      expiresAt: { $gt: new Date() },
+    }).lean();
+
+    if (session) {
+      const user = await User.findById(decoded.id).lean();
+      if (user) {
+        await recordActivity({
+          actor: user,
+          category: "auth",
+          action: "auth.logout",
+          summary: "Signed out",
+          resourceType: "session",
+          resourceId: decoded.sid,
+        });
+      }
+    }
+  }
+
+  return successResponse(res, { message: "Signed out successfully." });
+});
+
+const recordExpiredSession = asyncHandlerMiddlware(async (req, res) => {
+  const decoded = verifyExpiredRefreshToken(req.body.refreshToken);
+  const session = await RefreshSession.findOneAndDelete({
+    user: decoded.id,
+    sessionId: decoded.sid,
+    refreshTokenJti: decoded.jti,
+  }).lean();
+
+  if (session) {
+    const user = await User.findById(decoded.id).lean();
+    if (user) {
+      await recordActivity({
+        actor: user,
+        category: "auth",
+        action: "auth.session_expired",
+        summary: "Session expired",
+        resourceType: "session",
+        resourceId: decoded.sid,
+      });
+    }
+  }
+
+  return successResponse(res, { message: "Session expiry recorded." });
 });
 
 //=======================================================
@@ -351,6 +483,15 @@ const changePassword = asyncHandlerMiddlware(async (req, res) => {
   user.password = await bcrypt.hash(newPassword, 10);
   user.refreshTokenVersion += 1;
   await user.save();
+  await RefreshSession.deleteMany({ user: user._id });
+  await recordActivity({
+    actor: user,
+    category: "auth",
+    action: "auth.password_changed",
+    summary: "Changed account password",
+    resourceType: "user",
+    resourceId: user._id,
+  });
 
   return successResponse(res, {
     message: "Password changed successfully.",
@@ -371,7 +512,16 @@ const resetPassword = asyncHandlerMiddlware(async (req, res) => {
   user.password = await bcrypt.hash(newPassword, 10);
   user.refreshTokenVersion += 1;
   await user.save();
+  await RefreshSession.deleteMany({ user: user._id });
   await consumeOtp(email, OTP_PURPOSES.FORGOT_PASSWORD);
+  await recordActivity({
+    actor: user,
+    category: "auth",
+    action: "auth.password_reset",
+    summary: "Reset account password",
+    resourceType: "user",
+    resourceId: user._id,
+  });
 
   return successResponse(res, {
     message: "Password reset successfully.",
@@ -419,12 +569,25 @@ const verifyOtp = asyncHandlerMiddlware(async (req, res) => {
     /*
      * Generate token before modifying user state.
      */
-    const tokens = createAuthTokens(user._id, user.refreshTokenVersion);
+    const tokens = createAuthTokens(user._id);
 
     user.verified = true;
     await user.save();
 
     await consumeOtp(email, OTP_PURPOSES.REGISTER);
+    await createStoredRefreshSession(
+      user._id,
+      tokens.sessionId,
+      tokens.refreshTokenJti,
+    );
+    await recordActivity({
+      actor: user,
+      category: "auth",
+      action: "auth.registration_completed",
+      summary: "Completed account registration",
+      resourceType: "user",
+      resourceId: user._id,
+    });
 
     return successResponse(res, {
       message: "OTP verified successfully.",
@@ -433,7 +596,8 @@ const verifyOtp = asyncHandlerMiddlware(async (req, res) => {
         name: user.name,
         email: user.email,
         role: user.role,
-        ...tokens,
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
         verified: user.verified,
         createdAt: user.createdAt,
         updatedAt: user.updatedAt,
@@ -598,6 +762,8 @@ export {
   registerUser,
   loginUser,
   refreshAuthToken,
+  logoutUser,
+  recordExpiredSession,
   changePassword,
   resetPassword,
   verifyOtp,

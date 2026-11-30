@@ -10,6 +10,7 @@ import {
   buildOrderCreatedEmail,
   buildOrderStatusEmail,
 } from "../utils/email-templates/order-email";
+import recordActivity from "../utils/record-activity";
 
 /**
  * Send an email notification to the user when a new order is created.
@@ -150,6 +151,15 @@ const createOrder = asyncHandlerMiddlware(async (req, res) => {
     .populate("items.product", "name imageUrl price")
     .lean();
 
+  await recordActivity({
+    actor: req.user,
+    category: "commerce",
+    action: "commerce.order_created",
+    summary: "Created an order",
+    resourceType: "order",
+    resourceId: order._id,
+  });
+
   sendOrderCreatedEmail(createdOrder).catch((error) => {
     console.error("Order created email failed:", error.message);
   });
@@ -182,6 +192,14 @@ const updateOrderStatus = asyncHandlerMiddlware(async (req, res) => {
 
   order.status = status;
   await order.save();
+  await recordActivity({
+    actor: req.user,
+    category: "admin",
+    action: "admin.order_status_updated",
+    summary: `Updated order status to ${status}`,
+    resourceType: "order",
+    resourceId: order._id,
+  });
 
   const updatedOrder = await Order.findById(order._id)
     .populate("user", "name email")

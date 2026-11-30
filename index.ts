@@ -63,6 +63,7 @@ import productRouter from "./routes/product.routes";
 import orderRouter from "./routes/order.routes";
 import paymentRouter from "./routes/payment.routes";
 import analyticsRouter from "./routes/analytics.route";
+import activityLogRouter from "./routes/activity-log.route";
 import { globalRateLimiter } from "./middleware/rateLimit.middleware";
 
 //======================Routes ==================================
@@ -99,6 +100,12 @@ app.use("/api/orders", orderRouter);
  * @description analytics routes
  */
 app.use("/api/analytics", analyticsRouter);
+
+/**
+ * @route GET /api/activity-logs
+ * @description Admin activity logs
+ */
+app.use("/api/activity-logs", activityLogRouter);
 
 //======================= Global Middleware ========================
 

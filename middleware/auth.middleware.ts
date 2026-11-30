@@ -1,6 +1,7 @@
 import jwt from "jsonwebtoken";
 
 import User from "../model/user.model";
+import RefreshSession from "../model/refresh-session.model";
 import ApiError from "../errors/api-error";
 
 import asyncHandlerMiddlware from "./asynchandler.middleware";
@@ -24,7 +25,11 @@ const authMiddleware = asyncHandlerMiddlware(async (req, res, next) => {
     audience: "viphive-client",
   }) as jwt.JwtPayload;
 
-  if (decoded.type !== "access") {
+  if (
+    decoded.type !== "access" ||
+    typeof decoded.id !== "string" ||
+    typeof decoded.sid !== "string"
+  ) {
     throw new ApiError(401, "Not authorized, invalid access token.");
   }
 
@@ -38,7 +43,18 @@ const authMiddleware = asyncHandlerMiddlware(async (req, res, next) => {
     throw new ApiError(403, "Please verify your email before continuing.");
   }
 
+  const activeSession = await RefreshSession.exists({
+    user: user._id,
+    sessionId: decoded.sid,
+    expiresAt: { $gt: new Date() },
+  });
+
+  if (!activeSession) {
+    throw new ApiError(401, "Not authorized, session expired.");
+  }
+
   req.user = user;
+  req.sessionId = decoded.sid;
 
   next();
 });

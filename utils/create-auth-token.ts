@@ -1,15 +1,21 @@
+import { randomUUID } from "crypto";
 import jwt from "jsonwebtoken";
 import ApiError from "../errors/api-error";
 
 const ACCESS_TOKEN_EXPIRES_IN = "15m";
 const REFRESH_TOKEN_EXPIRES_IN = "30d";
+const REFRESH_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const JWT_ISSUER = "viphive-api";
 const JWT_AUDIENCE = "viphive-client";
 
-const createAuthTokens = (userId: unknown, refreshTokenVersion = 0) => {
+const createAuthTokens = (
+  userId: unknown,
+  sessionId: string = randomUUID(),
+  refreshTokenJti: string = randomUUID(),
+) => {
   try {
     const accessToken = jwt.sign(
-      { id: userId, type: "access" },
+      { id: userId, sid: sessionId, type: "access" },
       process.env.JWT_SECRET as string,
       {
         expiresIn: ACCESS_TOKEN_EXPIRES_IN,
@@ -18,7 +24,7 @@ const createAuthTokens = (userId: unknown, refreshTokenVersion = 0) => {
       },
     );
     const refreshToken = jwt.sign(
-      { id: userId, type: "refresh", tokenVersion: refreshTokenVersion },
+      { id: userId, sid: sessionId, jti: refreshTokenJti, type: "refresh" },
       process.env.JWT_REFRESH_SECRET as string,
       {
         expiresIn: REFRESH_TOKEN_EXPIRES_IN,
@@ -27,7 +33,7 @@ const createAuthTokens = (userId: unknown, refreshTokenVersion = 0) => {
       },
     );
 
-    return { accessToken, refreshToken };
+    return { accessToken, refreshToken, sessionId, refreshTokenJti };
   } catch (error: any) {
     console.error("JWT generation failed:", error.message);
 
@@ -46,7 +52,15 @@ const verifyRefreshToken = (refreshToken: string) => {
       audience: JWT_AUDIENCE,
     }) as jwt.JwtPayload;
 
-    if (decoded.type !== "refresh") {
+    const isSessionToken =
+      typeof decoded.sid === "string" && typeof decoded.jti === "string";
+    const isLegacyToken = Number.isInteger(decoded.tokenVersion) && decoded.tokenVersion >= 0;
+
+    if (
+      decoded.type !== "refresh" ||
+      typeof decoded.id !== "string" ||
+      (!isSessionToken && !isLegacyToken)
+    ) {
       throw new Error("Invalid token type");
     }
 
@@ -56,4 +70,39 @@ const verifyRefreshToken = (refreshToken: string) => {
   }
 };
 
-export { createAuthTokens, verifyRefreshToken };
+const verifyExpiredRefreshToken = (refreshToken: string) => {
+  try {
+    const decoded = jwt.verify(
+      refreshToken,
+      process.env.JWT_REFRESH_SECRET as string,
+      {
+        algorithms: ["HS256"],
+        issuer: JWT_ISSUER,
+        audience: JWT_AUDIENCE,
+        ignoreExpiration: true,
+      },
+    ) as jwt.JwtPayload;
+
+    if (
+      decoded.type !== "refresh" ||
+      typeof decoded.id !== "string" ||
+      typeof decoded.sid !== "string" ||
+      typeof decoded.jti !== "string" ||
+      typeof decoded.exp !== "number" ||
+      decoded.exp * 1000 > Date.now()
+    ) {
+      throw new Error("Refresh token has not expired");
+    }
+
+    return decoded;
+  } catch {
+    throw new ApiError(400, "Invalid or unexpired refresh token.");
+  }
+};
+
+export {
+  createAuthTokens,
+  REFRESH_SESSION_TTL_MS,
+  verifyExpiredRefreshToken,
+  verifyRefreshToken,
+};
